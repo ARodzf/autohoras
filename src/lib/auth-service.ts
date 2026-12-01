@@ -29,9 +29,15 @@ function saveLocalUsers(users: StoredWorkshopUser[]) {
   }
 }
 
-export function getStoredUser(): AuthUser | null {
+export const AUTH_CHANGE_EVENT = "autohoras-auth-change";
+
+export function getRawStoredUser(): string | null {
   if (typeof window === "undefined") return null;
-  const stored = localStorage.getItem(AUTH_STORAGE_KEY);
+  return localStorage.getItem(AUTH_STORAGE_KEY);
+}
+
+export function getStoredUser(): AuthUser | null {
+  const stored = getRawStoredUser();
   if (!stored) return null;
   try {
     return JSON.parse(stored);
@@ -47,6 +53,7 @@ export function saveStoredUser(user: AuthUser | null) {
   } else {
     localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
   }
+  window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
 }
 
 /**
@@ -200,6 +207,59 @@ export async function registerWithCredentials(
   };
   saveStoredUser(authUser);
   return authUser;
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    throw new Error("Ingresa un correo electrónico válido para enviar el enlace de recuperación.");
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error("La recuperación por correo requiere conexión activa con Supabase.");
+  }
+
+  const redirectTo = typeof window !== "undefined" ? window.location.origin : undefined;
+  const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+    redirectTo,
+  });
+
+  if (error) {
+    throw new Error(error.message || "No se pudo enviar el correo de recuperación.");
+  }
+}
+
+export async function updateUserPassword(newPassword: string): Promise<AuthUser | null> {
+  const cleanPass = newPassword.trim();
+  if (cleanPass.length < 6) {
+    throw new Error("La nueva contraseña debe tener al menos 6 caracteres.");
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error("No hay conexión activa con Supabase.");
+  }
+
+  const { data, error } = await supabase.auth.updateUser({
+    password: cleanPass,
+  });
+
+  if (error) {
+    throw new Error(error.message || "No se pudo actualizar la contraseña.");
+  }
+
+  if (data.user) {
+    const user: AuthUser = {
+      id: data.user.id,
+      username: data.user.email || "",
+      name: data.user.user_metadata?.name || data.user.email?.split("@")[0] || "Técnico",
+      email: data.user.email,
+      role: "tecnico",
+    };
+    saveStoredUser(user);
+    return user;
+  }
+
+  return null;
 }
 
 export async function logout(): Promise<void> {
